@@ -462,11 +462,11 @@ impl ExplorerView {
     }
 
     /// The folder an "open here" acts on: the selected recent folder or
-    /// folder, else the one shown; none until the first folder is read, nor
-    /// while a path is typed and no folder of it is selected (↵ goes there
-    /// first).
+    /// folder, else the one shown — at This PC the drive selected; none
+    /// before the first listing arrives, at This PC itself, nor while a path
+    /// is typed and no folder of it is selected (↵ goes there first).
     fn target(&self) -> Option<PathBuf> {
-        if self.dir.as_os_str().is_empty() {
+        if !self.has_listing() {
             return None;
         }
         if self.typed.is_some() {
@@ -478,10 +478,13 @@ impl ExplorerView {
         if let Some(folder) = self.selected_recent() {
             return Some(folder.clone());
         }
-        Some(match self.selected_entry() {
-            Some(entry) if entry.is_dir => self.dir.join(&entry.name),
-            _ => self.dir.clone(),
-        })
+        match self.selected_entry() {
+            Some(entry) if entry.is_dir => Some(self.dir.join(&entry.name)),
+            // This PC itself is no folder to open: none until a drive is
+            // selected there.
+            _ if self.dir.as_os_str().is_empty() => None,
+            _ => Some(self.dir.clone()),
+        }
     }
 
     fn move_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
@@ -537,6 +540,23 @@ impl ExplorerView {
     /// every drive's root.
     fn at_this_pc(&self) -> bool {
         self.remote.is_none() && self.dir.as_os_str().is_empty()
+    }
+
+    /// Whether This PC's drives are read: an empty `dir` is This PC, and
+    /// also the folder it opens on before the first listing arrives, which
+    /// the empty path it asked for tells from This PC.
+    fn this_pc_listed(&self) -> bool {
+        self.at_this_pc()
+            && self
+                .asked
+                .as_ref()
+                .is_some_and(|asked| asked.as_os_str().is_empty())
+    }
+
+    /// Whether it shows a listing, a folder's or This PC's drives: an empty
+    /// `dir` shows none until the first one arrives.
+    fn has_listing(&self) -> bool {
+        !self.dir.as_os_str().is_empty() || self.this_pc_listed()
     }
 
     /// `~`: the home of the tree shown, the distro's, the remote machine's
@@ -1015,10 +1035,11 @@ impl Render for ExplorerView {
                 .flex_1()
                 .min_h_0()
                 .p_2()
-                // Nothing to say before the first folder is read.
-                .when(!self.dir.as_os_str().is_empty(), |d| {
+                // Nothing to say before the first listing arrives.
+                .when(self.has_listing(), |d| {
                     d.child(
                         div()
+                            .debug_selector(|| "explorer-message".into())
                             .py_8()
                             .text_center()
                             .text_sm()

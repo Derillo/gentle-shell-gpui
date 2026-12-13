@@ -178,6 +178,11 @@ fn nothing_opens_before_the_first_folder_is_read(cx: &mut TestAppContext) {
         this.open_terminal(cx);
     });
     assert!(opened.borrow().is_empty());
+    assert_eq!(
+        view.read_with(cx, |this, _| this.target()),
+        None,
+        "no folder to open before the first listing arrives"
+    );
 
     cx.run_until_parked();
     view.update(cx, |this, cx| this.open_agent(cx));
@@ -335,6 +340,54 @@ fn going_up_from_a_drives_root_lists_this_computers_drives(cx: &mut TestAppConte
     view.update_in(cx, |this, window, cx| this.enter(index, window, cx));
     cx.run_until_parked();
     assert_eq!(dir(&view, cx), PathBuf::from(r"C:\"));
+}
+
+/// This PC is a listing like any other: Ctrl+↵ there opens an agent on the
+/// drive selected, not nothing.
+#[cfg(windows)]
+#[gpui_kit::test]
+fn opening_an_agent_from_this_pc_targets_the_selected_drive(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, PathBuf::from(r"C:\"));
+    view.update_in(cx, |this, window, cx| this.go_up(window, cx));
+    cx.run_until_parked();
+    assert_eq!(dir(&view, cx), PathBuf::new());
+
+    let index = view.read_with(cx, |this, _| {
+        this.shown
+            .iter()
+            .position(|e| e.name == r"C:\")
+            .expect("the drive is listed")
+    });
+    view.update(cx, |this, _| this.selected = index);
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.target(), Some(PathBuf::from(r"C:\")));
+    });
+    assert_eq!(opens(&view, cx), [PathBuf::from(r"C:\")]);
+}
+
+/// This PC's drives are a listing like any other's: filtering them with no
+/// match says so instead of leaving the panel blank, and opens nothing
+/// there (This PC itself is no folder to open).
+#[cfg(windows)]
+#[gpui_kit::test]
+fn filtering_this_pcs_drives_with_no_matches_says_so(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, PathBuf::from(r"C:\"));
+    view.update_in(cx, |this, window, cx| this.go_up(window, cx));
+    cx.run_until_parked();
+    assert!(
+        !view.read_with(cx, |this, _| this.entries.is_empty()),
+        "the drives are listed"
+    );
+
+    cx.simulate_input("zz-no-such-drive");
+    cx.run_until_parked();
+    view.read_with(cx, |this, _| {
+        assert!(this.shown.is_empty(), "no drive matches");
+        assert_eq!(this.rows(), 0);
+        assert!(!this.entries.is_empty(), "the drives are still listed");
+        assert_eq!(this.target(), None, "no drive selected, nothing to open");
+    });
+    assert!(drawn("explorer-message", cx), "the panel says so");
 }
 
 /// Elsewhere the root has no folder above it either, and nothing else
