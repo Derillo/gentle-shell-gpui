@@ -91,6 +91,10 @@ pub struct ExplorerView {
     /// The listing on its way completes a typed path: it keeps the filter.
     keep_filter: bool,
     dir: PathBuf,
+    /// A listing arrived, filling `dir`: an empty `dir` shows This PC, this
+    /// computer's drives, only once one did (before that it is the folder it
+    /// opens on, with nothing to show yet).
+    listed: bool,
     entries: Vec<Entry>,
     /// Folders holding a `.git`, marked as repositories.
     repos: HashSet<String>,
@@ -211,6 +215,7 @@ impl ExplorerView {
             asked: None,
             keep_filter: false,
             dir: PathBuf::new(),
+            listed: false,
             entries: Vec::new(),
             repos: HashSet::new(),
             shown: Vec::new(),
@@ -362,6 +367,7 @@ impl ExplorerView {
             self.start = dir.clone();
         }
         self.dir = dir;
+        self.listed = true;
         self.entries = entries;
         self.repos = repos;
         self.error = error;
@@ -537,26 +543,15 @@ impl ExplorerView {
     }
 
     /// Whether it shows This PC, this computer's drives: the folder above
-    /// every drive's root.
+    /// every drive's root, with its drives listed.
     fn at_this_pc(&self) -> bool {
-        self.remote.is_none() && self.dir.as_os_str().is_empty()
+        self.listed && self.remote.is_none() && self.dir.as_os_str().is_empty()
     }
 
-    /// Whether This PC's drives are read: an empty `dir` is This PC, and
-    /// also the folder it opens on before the first listing arrives, which
-    /// the empty path it asked for tells from This PC.
-    fn this_pc_listed(&self) -> bool {
-        self.at_this_pc()
-            && self
-                .asked
-                .as_ref()
-                .is_some_and(|asked| asked.as_os_str().is_empty())
-    }
-
-    /// Whether it shows a listing, a folder's or This PC's drives: an empty
-    /// `dir` shows none until the first one arrives.
+    /// Whether it shows a listing, a folder's or This PC's drives: none
+    /// before the first one arrives.
     fn has_listing(&self) -> bool {
-        !self.dir.as_os_str().is_empty() || self.this_pc_listed()
+        self.listed
     }
 
     /// `~`: the home of the tree shown, the distro's, the remote machine's
@@ -668,8 +663,15 @@ impl ExplorerView {
 
     /// The path's segments as clickable crumbs: in the distro its name
     /// then the Linux path's folders; locally "This PC" — one click away
-    /// from the drives — then the path's own crumbs.
+    /// from the drives — then the path's own crumbs, and "This PC" alone
+    /// while the drives are what it shows.
     fn crumb_list(&self, cx: &App) -> Vec<(String, PathBuf)> {
+        if self.at_this_pc() {
+            return vec![(
+                crate::shared::language::text(cx, "explorer.this_pc"),
+                PathBuf::new(),
+            )];
+        }
         if cfg!(windows)
             && self.remote.is_none()
             && starts_with_drive(&self.dir)

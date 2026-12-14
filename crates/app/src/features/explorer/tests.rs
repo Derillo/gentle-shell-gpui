@@ -316,6 +316,34 @@ fn the_this_pc_crumb_reads_in_the_interface_language(cx: &mut TestAppContext) {
     assert_eq!(crumb(cx), Some("This PC".to_string()), "back in English");
 }
 
+/// This PC has a crumb of its own: the localized label the tooltip used to
+/// keep to itself, drawn while the drives are listed.
+#[cfg(windows)]
+#[gpui_kit::test]
+fn this_pc_shows_its_own_localized_crumb(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, PathBuf::from(r"C:\"));
+    view.update_in(cx, |this, window, cx| this.go_up(window, cx));
+    cx.run_until_parked();
+    assert_eq!(dir(&view, cx), PathBuf::new(), "parked at This PC");
+
+    view.read_with(cx, |this, cx| {
+        assert_eq!(
+            this.crumb_list(cx),
+            vec![("This PC".to_string(), PathBuf::new())]
+        );
+    });
+    assert!(drawn("explorer-crumb-0", cx), "This PC's crumb is drawn");
+
+    cx.update(|_, cx| crate::shared::language::use_for_test("es", cx));
+    view.read_with(cx, |this, cx| {
+        assert_eq!(
+            this.crumb_list(cx),
+            vec![("Este equipo".to_string(), PathBuf::new())]
+        );
+    });
+    cx.update(|_, cx| crate::shared::language::use_for_test("en", cx));
+}
+
 /// A drive's root has no parent folder of its own: going up shows This PC,
 /// this computer's drives, and entering one goes back to its root.
 #[cfg(windows)]
@@ -363,6 +391,36 @@ fn opening_an_agent_from_this_pc_targets_the_selected_drive(cx: &mut TestAppCont
         assert_eq!(this.target(), Some(PathBuf::from(r"C:\")));
     });
     assert_eq!(opens(&view, cx), [PathBuf::from(r"C:\")]);
+}
+
+/// Leaving This PC for a drive returns before the drive is read: while the
+/// drives stay on screen their rows still act, not only once the reading
+/// lands.
+#[cfg(windows)]
+#[gpui_kit::test]
+fn a_slow_drive_keeps_this_pc_actions_while_the_drive_list_is_visible(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, PathBuf::from(r"C:\"));
+    view.update_in(cx, |this, window, cx| this.go_up(window, cx));
+    cx.run_until_parked();
+    assert_eq!(dir(&view, cx), PathBuf::new(), "parked at This PC");
+    let index = view.read_with(cx, |this, _| {
+        this.shown
+            .iter()
+            .position(|e| e.name == r"C:\")
+            .expect("the drive is listed")
+    });
+    view.update(cx, |this, _| this.selected = index);
+
+    // Asked for, not read yet: `C:\` is on its way, the drives still show.
+    load(&view, PathBuf::from(r"C:\"), cx);
+    view.read_with(cx, |this, _| {
+        assert!(this.has_listing(), "the drives are still listed");
+        assert!(!this.entries.is_empty(), "the drives are still listed");
+        assert_eq!(this.target(), Some(PathBuf::from(r"C:\")));
+    });
+
+    cx.run_until_parked();
+    assert_eq!(dir(&view, cx), PathBuf::from(r"C:\"));
 }
 
 /// This PC's drives are a listing like any other's: filtering them with no
