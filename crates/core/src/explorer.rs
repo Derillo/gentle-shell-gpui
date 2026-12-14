@@ -156,25 +156,33 @@ fn drives_from(exists: impl Fn(&str) -> bool) -> Vec<Entry> {
         .collect()
 }
 
-/// Whether `dir` is a drive's root (`C:\`), the one folder whose parent is
-/// this computer's drives. `C:` alone is drive-relative and a share's root
-/// (`\\server\share`) is no drive, so neither one is.
+/// Whether `dir` is a drive's root (`C:\`, or its verbatim `\\?\C:\`),
+/// the one folder whose parent is this computer's drives. `C:` alone is
+/// drive-relative and a share's root (`\\server\share`) is no drive, so
+/// neither one is.
 pub fn is_drive_root(dir: &Path) -> bool {
     let mut components = dir.components();
     matches!(
         (components.next(), components.next(), components.next()),
         (Some(Component::Prefix(prefix)), Some(Component::RootDir), None)
-            if matches!(prefix.kind(), std::path::Prefix::Disk(_))
+            if matches!(
+                prefix.kind(),
+                std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_)
+            )
     )
 }
 
-/// Whether `dir` starts with a drive (`C:\`, `E:\doc`), the folders This
-/// PC lists. A relative path, a WSL path and a share's root (`\\server\share`)
-/// start with none: they are no folders of a drive.
+/// Whether `dir` starts with a drive (`C:\`, `E:\doc`, or their verbatim
+/// `\\?\` forms), the folders This PC lists. A relative path, a WSL path and
+/// a share's root (`\\server\share`) start with none: they are no folders of
+/// a drive.
 pub fn starts_with_drive(dir: &Path) -> bool {
     matches!(
         dir.components().next(),
-        Some(Component::Prefix(prefix)) if matches!(prefix.kind(), std::path::Prefix::Disk(_))
+        Some(Component::Prefix(prefix)) if matches!(
+            prefix.kind(),
+            std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_)
+        )
     )
 }
 
@@ -305,11 +313,17 @@ mod tests {
     /// root (`\\server\share`) is a network path, not a drive.
     #[test]
     fn only_a_drive_prefix_starts_with_a_drive() {
-        for dir in ["src", r"\\server\share", "/home/me", "~/"] {
+        for dir in [
+            "src",
+            r"\\server\share",
+            r"\\?\UNC\server\share",
+            "/home/me",
+            "~/",
+        ] {
             assert!(!starts_with_drive(Path::new(dir)), "{dir}");
         }
         #[cfg(windows)]
-        for dir in [r"C:\", r"E:\doc", r"e:\"] {
+        for dir in [r"C:\", r"E:\doc", r"e:\", r"\\?\C:\", r"\\?\E:\doc"] {
             assert!(starts_with_drive(Path::new(dir)), "{dir}");
         }
     }
@@ -319,10 +333,17 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn only_a_drives_root_is_the_folder_above_this_pc() {
-        for dir in [r"C:\", r"e:\"] {
+        for dir in [r"C:\", r"e:\", r"\\?\C:\"] {
             assert!(is_drive_root(Path::new(dir)), "{dir}");
         }
-        for dir in [r"C:", r"C:\Users", r"\\server\share", "/"] {
+        for dir in [
+            r"C:",
+            r"C:\Users",
+            r"\\server\share",
+            r"\\?\C:\Users",
+            r"\\?\UNC\server\share",
+            "/",
+        ] {
             assert!(!is_drive_root(Path::new(dir)), "{dir}");
         }
     }

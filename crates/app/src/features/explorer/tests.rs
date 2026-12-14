@@ -272,6 +272,31 @@ fn a_drive_roots_crumbs_top_with_this_pc(cx: &mut TestAppContext) {
     });
 }
 
+/// A verbatim disk path (`\\?\C:\`) is a drive like any other: This PC
+/// tops its crumbs and going up from it lists the drives.
+#[cfg(windows)]
+#[gpui_kit::test]
+fn a_verbatim_disk_gets_the_this_pc_crumb_and_can_go_up(cx: &mut TestAppContext) {
+    let verbatim = PathBuf::from(r"\\?\C:\");
+    let (view, cx) = open(cx, verbatim.clone());
+    assert_eq!(dir(&view, cx), verbatim);
+    view.read_with(cx, |this, cx| {
+        assert_eq!(
+            this.crumb_list(cx).first().cloned(),
+            Some((
+                crate::shared::language::text(cx, "explorer.this_pc"),
+                PathBuf::new()
+            ))
+        );
+    });
+
+    view.update_in(cx, |this, window, cx| this.go_up(window, cx));
+    cx.run_until_parked();
+    assert_eq!(dir(&view, cx), PathBuf::new());
+    let entries = view.read_with(cx, |this, _| this.entries.clone());
+    assert!(entries.iter().any(|e| e.name == r"C:\"), "{entries:?}");
+}
+
 /// A share's root (`\\server\share`) is no drive of this computer, so no
 /// This PC tops its crumbs: the share is the first crumb, and going up from
 /// it stays there.
