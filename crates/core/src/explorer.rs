@@ -135,20 +135,14 @@ pub fn local_crumbs(dir: &Path) -> Vec<Crumb> {
     crumbs
 }
 
-/// The folder above every drive's root: this computer's drives, each
-/// letter whose root exists (`C:\`), in letter order.
-pub fn local_drives() -> Vec<Entry> {
-    drives_from(|root| Path::new(root).exists())
-}
-
-/// The drives `exists` reports as present, one entry per letter in order.
-/// A drive is Windows syntax whatever the machine running this is, so the
-/// root always ends in the Windows separator.
-fn drives_from(exists: impl Fn(&str) -> bool) -> Vec<Entry> {
+/// The drives `present` reports, one entry per letter in order (`C:\`).
+/// Pure: the caller reads the disk. A drive is Windows syntax whatever the
+/// machine running this is, so the root always ends in the Windows separator.
+pub fn drive_roots_where(present: impl Fn(&str) -> bool) -> Vec<Entry> {
     ('A'..='Z')
         .filter_map(|letter| {
             let root = format!("{letter}:\\");
-            exists(&root).then_some(Entry {
+            present(&root).then_some(Entry {
                 name: root,
                 is_dir: true,
             })
@@ -217,7 +211,7 @@ mod tests {
     use super::is_drive_root;
     use super::starts_with_drive;
     use super::{
-        Crumb, Entry, distro_crumbs, drives_from, local_crumbs, typed_parent, typed_path,
+        Crumb, Entry, distro_crumbs, drive_roots_where, local_crumbs, typed_parent, typed_path,
         typed_remote_path, visible,
     };
     use crate::backend::Backend;
@@ -297,15 +291,15 @@ mod tests {
         entries.iter().map(|e| e.name.as_str()).collect()
     }
 
-    /// Every letter whose root exists is a drive, in letter order: what This
+    /// Every letter present reports is a drive, in letter order: what This
     /// PC lists.
     #[test]
-    fn drives_come_from_the_letters_whose_root_exists() {
+    fn drive_roots_come_from_the_letters_present_reports() {
         assert_eq!(
-            drives_from(|root| root == r"C:\" || root == r"E:\"),
+            drive_roots_where(|root| root == r"C:\" || root == r"E:\"),
             vec![entry(r"C:\", true), entry(r"E:\", true)]
         );
-        assert!(drives_from(|_| false).is_empty());
+        assert!(drive_roots_where(|_| false).is_empty());
     }
 
     /// Only a drive's own prefix (`C:\`, `E:\doc`) is this computer's

@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 // Not a glob: GPUI exports a `test` attribute that would shadow `#[test]`.
-use gpui_kit::{Bounds, Entity, Pixels, TestAppContext, VisualTestContext, point, px, rems, size};
+use gpui_kit::{
+    Bounds, Entity, Modifiers, Pixels, TestAppContext, VisualTestContext, point, px, rems, size,
+};
 
 use gentle_core::backend::Backend;
 
@@ -416,6 +418,129 @@ fn opening_an_agent_from_this_pc_targets_the_selected_drive(cx: &mut TestAppCont
         assert_eq!(this.target(), Some(PathBuf::from(r"C:\")));
     });
     assert_eq!(opens(&view, cx), [PathBuf::from(r"C:\")]);
+}
+
+/// Clicking the header's primary button at This PC opens the drive selected
+/// there, like Ctrl+↵ does.
+#[cfg(windows)]
+#[gpui_kit::test]
+fn clicking_open_here_at_this_pc_opens_the_selected_drive(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, PathBuf::from(r"C:\"));
+    view.update_in(cx, |this, window, cx| this.go_up(window, cx));
+    cx.run_until_parked();
+    let opened = Rc::new(RefCell::new(Vec::new()));
+    let seen = opened.clone();
+    let _subscription = cx.update(|_, cx| {
+        cx.subscribe(&view, move |_, event: &ExplorerEvent, _| {
+            if let ExplorerEvent::OpenAgent(folder) = event {
+                seen.borrow_mut().push(folder.clone());
+            }
+        })
+    });
+
+    let button = bounds("explorer-open-agent", cx);
+    cx.simulate_click(button.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(*opened.borrow(), [PathBuf::from(r"C:\")]);
+}
+
+/// Picking a folder from This PC with the header's primary button chooses the
+/// drive selected there.
+#[cfg(windows)]
+#[gpui_kit::test]
+fn clicking_pick_at_this_pc_picks_the_selected_drive(cx: &mut TestAppContext) {
+    init(cx);
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        ExplorerView::new(
+            PathBuf::from(r"C:\"),
+            Vec::new(),
+            Backend::Local,
+            window,
+            cx,
+        )
+        .picking()
+    });
+    cx.run_until_parked();
+    view.update_in(cx, |this, window, cx| this.go_up(window, cx));
+    cx.run_until_parked();
+    let picked = Rc::new(RefCell::new(Vec::new()));
+    let seen = picked.clone();
+    let _subscription = cx.update(|_, cx| {
+        cx.subscribe(&view, move |_, event: &ExplorerEvent, _| {
+            if let ExplorerEvent::Pick(folder) = event {
+                seen.borrow_mut().push(folder.clone());
+            }
+        })
+    });
+
+    let button = bounds("explorer-pick", cx);
+    cx.simulate_click(button.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(*picked.borrow(), [PathBuf::from(r"C:\")]);
+}
+
+/// With no destination the primary button is disabled: a click emits nothing,
+/// at This PC with no matching drive.
+#[cfg(windows)]
+#[gpui_kit::test]
+fn the_primary_button_is_disabled_when_there_is_no_destination(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, PathBuf::from(r"C:\"));
+    view.update_in(cx, |this, window, cx| this.go_up(window, cx));
+    cx.run_until_parked();
+    cx.simulate_input("zz-no-such-drive");
+    cx.run_until_parked();
+    let opened = Rc::new(RefCell::new(Vec::new()));
+    let seen = opened.clone();
+    let _subscription = cx.update(|_, cx| {
+        cx.subscribe(&view, move |_, event: &ExplorerEvent, _| {
+            if let ExplorerEvent::OpenAgent(folder) = event {
+                seen.borrow_mut().push(folder.clone());
+            }
+        })
+    });
+
+    assert!(drawn("explorer-open-agent", cx));
+    let button = bounds("explorer-open-agent", cx);
+    cx.simulate_click(button.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert!(
+        opened.borrow().is_empty(),
+        "no destination, no event: {:?}",
+        *opened.borrow()
+    );
+}
+
+/// In a folder the header's primary button opens the folder shown, not the
+/// row selected inside it.
+#[cfg(windows)]
+#[gpui_kit::test]
+fn clicking_open_here_in_a_folder_opens_the_folder_shown_not_the_selected_row(
+    cx: &mut TestAppContext,
+) {
+    let root = temp("click-folder");
+    std::fs::create_dir_all(root.0.join("src")).unwrap();
+    let (view, cx) = open(cx, root.0.clone());
+    view.read_with(cx, |this, _| {
+        assert_eq!(
+            this.selected_entry().map(|e| e.name.as_str()),
+            Some("src"),
+            "the subfolder is the selected row"
+        );
+    });
+    let opened = Rc::new(RefCell::new(Vec::new()));
+    let seen = opened.clone();
+    let _subscription = cx.update(|_, cx| {
+        cx.subscribe(&view, move |_, event: &ExplorerEvent, _| {
+            if let ExplorerEvent::OpenAgent(folder) = event {
+                seen.borrow_mut().push(folder.clone());
+            }
+        })
+    });
+
+    let button = bounds("explorer-open-agent", cx);
+    cx.simulate_click(button.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(*opened.borrow(), [root.0.clone()]);
 }
 
 /// Leaving This PC for a drive returns before the drive is read: while the

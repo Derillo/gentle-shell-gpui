@@ -32,7 +32,7 @@ use gpui_kit::*;
 
 use gentle_core::backend::Backend;
 use gentle_core::explorer::{
-    Entry, distro_crumbs, is_drive_root, local_crumbs, local_drives, starts_with_drive,
+    Entry, distro_crumbs, drive_roots_where, is_drive_root, local_crumbs, starts_with_drive,
     typed_parent, typed_path, typed_remote_path, visible,
 };
 
@@ -602,6 +602,17 @@ impl ExplorerView {
         }
     }
 
+    /// What the header's primary button opens: the folder shown, or at
+    /// This PC the drive selected there; none before a listing or with no
+    /// destination.
+    fn open_here_target(&self) -> Option<PathBuf> {
+        if self.dir.as_os_str().is_empty() {
+            self.target()
+        } else {
+            Some(self.dir.clone())
+        }
+    }
+
     /// A terminal opens on this computer only: none for a remote machine,
     /// nor while picking a folder.
     fn open_terminal(&mut self, cx: &mut Context<Self>) {
@@ -998,6 +1009,11 @@ pub(crate) fn remote_path(path: &Path) -> String {
     }
 }
 
+/// This computer's drives, read from disk: the app owns filesystem reads.
+fn local_drives() -> Vec<Entry> {
+    drive_roots_where(|root| Path::new(root).exists())
+}
+
 /// `dir`'s entries (at most [`MAX_ENTRIES`]) and which folders are git repos.
 /// The empty path is This PC: this computer's drives.
 fn read_dir(dir: &Path) -> std::io::Result<(Vec<Entry>, HashSet<String>)> {
@@ -1111,6 +1127,7 @@ impl Render for ExplorerView {
                     }
                 }))
         });
+        let open_target = self.open_here_target();
         let open_here = ActionButton::new("explorer-open-agent");
         // One primary action: showing the folder in the tab, when offered.
         let open_here = if for_tab {
@@ -1186,6 +1203,7 @@ impl Render for ExplorerView {
                         open_here
                             .xsmall()
                             .flex_none()
+                            .disabled(open_target.is_none())
                             .debug_selector(move || {
                                 if pick {
                                     "explorer-pick"
@@ -1196,11 +1214,11 @@ impl Render for ExplorerView {
                             })
                             .tooltip(open_tip)
                             .on_click(cx.listener(|this, _, _, cx| {
-                                if !this.dir.as_os_str().is_empty() {
+                                if let Some(target) = this.open_here_target() {
                                     cx.emit(if this.pick {
-                                        ExplorerEvent::Pick(this.dir.clone())
+                                        ExplorerEvent::Pick(target)
                                     } else {
-                                        ExplorerEvent::OpenAgent(this.dir.clone())
+                                        ExplorerEvent::OpenAgent(target)
                                     })
                                 }
                             })),
