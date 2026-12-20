@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 // Not a glob: GPUI exports a `test` attribute that would shadow `#[test]`.
-use gpui_kit::{
-    Bounds, Entity, Modifiers, Pixels, TestAppContext, VisualTestContext, point, px, rems, size,
-};
+#[cfg(windows)]
+use gpui_kit::Modifiers;
+use gpui_kit::{Bounds, Entity, Pixels, TestAppContext, VisualTestContext, point, px, rems, size};
 
 use gentle_core::backend::Backend;
 
@@ -540,7 +540,7 @@ fn clicking_open_here_in_a_folder_opens_the_folder_shown_not_the_selected_row(
     let button = bounds("explorer-open-agent", cx);
     cx.simulate_click(button.center(), Modifiers::none());
     cx.run_until_parked();
-    assert_eq!(*opened.borrow(), [root.0.clone()]);
+    assert_eq!(*opened.borrow(), std::slice::from_ref(&root.0));
 }
 
 /// Leaving This PC for a drive returns before the drive is read: while the
