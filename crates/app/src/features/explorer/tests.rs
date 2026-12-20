@@ -94,6 +94,29 @@ fn dir(view: &Entity<ExplorerView>, cx: &VisualTestContext) -> PathBuf {
     view.read_with(cx, |this, _| this.dir.clone())
 }
 
+/// A drive this computer lists (`C:\` on most Windows hosts), so the drive
+/// tests do not depend on which letters exist there.
+#[cfg(windows)]
+fn a_drive() -> PathBuf {
+    super::local_drives()
+        .into_iter()
+        .next()
+        .map(|entry| PathBuf::from(entry.name))
+        .expect("a drive this computer lists")
+}
+
+/// Select the row `name` in the shown listing.
+#[cfg(windows)]
+fn select_row(view: &Entity<ExplorerView>, name: &Path, cx: &mut VisualTestContext) {
+    let index = view.read_with(cx, |this, _| {
+        this.shown
+            .iter()
+            .position(|e| Path::new(&e.name) == name)
+            .unwrap_or_else(|| panic!("{name:?} is listed"))
+    });
+    view.update(cx, |this, _| this.selected = index);
+}
+
 fn row(i: usize) -> &'static str {
     Box::leak(format!("explorer-row-{i}").into_boxed_str())
 }
@@ -262,13 +285,14 @@ fn a_local_folders_crumbs_top_with_this_pc(cx: &mut TestAppContext) {
 #[cfg(windows)]
 #[gpui_kit::test]
 fn a_drive_roots_crumbs_top_with_this_pc(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, PathBuf::from(r"C:\"));
+    let drive = a_drive();
+    let (view, cx) = open(cx, drive.clone());
     view.read_with(cx, |this, cx| {
         assert_eq!(
             this.crumb_list(cx),
             vec![
                 ("This PC".to_string(), PathBuf::new()),
-                (r"C:\".to_string(), PathBuf::from(r"C:\")),
+                (drive.display().to_string(), drive.clone()),
             ]
         );
     });
@@ -279,7 +303,8 @@ fn a_drive_roots_crumbs_top_with_this_pc(cx: &mut TestAppContext) {
 #[cfg(windows)]
 #[gpui_kit::test]
 fn a_verbatim_disk_gets_the_this_pc_crumb_and_can_go_up(cx: &mut TestAppContext) {
-    let verbatim = PathBuf::from(r"\\?\C:\");
+    let drive = a_drive();
+    let verbatim = PathBuf::from(format!(r"\\?\{}", drive.display()));
     let (view, cx) = open(cx, verbatim.clone());
     assert_eq!(dir(&view, cx), verbatim);
     view.read_with(cx, |this, cx| {
@@ -296,7 +321,10 @@ fn a_verbatim_disk_gets_the_this_pc_crumb_and_can_go_up(cx: &mut TestAppContext)
     cx.run_until_parked();
     assert_eq!(dir(&view, cx), PathBuf::new());
     let entries = view.read_with(cx, |this, _| this.entries.clone());
-    assert!(entries.iter().any(|e| e.name == r"C:\"), "{entries:?}");
+    assert!(
+        entries.iter().any(|e| Path::new(&e.name) == drive),
+        "{entries:?}"
+    );
 }
 
 /// A share's root (`\\server\share`) is no drive of this computer, so no
@@ -348,7 +376,7 @@ fn the_this_pc_crumb_reads_in_the_interface_language(cx: &mut TestAppContext) {
 #[cfg(windows)]
 #[gpui_kit::test]
 fn this_pc_shows_its_own_localized_crumb(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, PathBuf::from(r"C:\"));
+    let (view, cx) = open(cx, a_drive());
     view.update_in(cx, |this, window, cx| this.go_up(window, cx));
     cx.run_until_parked();
     assert_eq!(dir(&view, cx), PathBuf::new(), "parked at This PC");
@@ -376,25 +404,29 @@ fn this_pc_shows_its_own_localized_crumb(cx: &mut TestAppContext) {
 #[cfg(windows)]
 #[gpui_kit::test]
 fn going_up_from_a_drives_root_lists_this_computers_drives(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, PathBuf::from(r"C:\"));
-    assert_eq!(dir(&view, cx), PathBuf::from(r"C:\"));
+    let drive = a_drive();
+    let (view, cx) = open(cx, drive.clone());
+    assert_eq!(dir(&view, cx), drive);
 
     view.update_in(cx, |this, window, cx| this.go_up(window, cx));
     cx.run_until_parked();
     assert_eq!(dir(&view, cx), PathBuf::new());
     let entries = view.read_with(cx, |this, _| this.entries.clone());
-    assert!(entries.iter().any(|e| e.name == r"C:\"), "{entries:?}");
+    assert!(
+        entries.iter().any(|e| Path::new(&e.name) == drive),
+        "{entries:?}"
+    );
     assert!(entries.iter().all(|e| e.is_dir), "{entries:?}");
 
     let index = view.read_with(cx, |this, _| {
         this.shown
             .iter()
-            .position(|e| e.name == r"C:\")
+            .position(|e| Path::new(&e.name) == drive)
             .expect("the drive is listed")
     });
     view.update_in(cx, |this, window, cx| this.enter(index, window, cx));
     cx.run_until_parked();
-    assert_eq!(dir(&view, cx), PathBuf::from(r"C:\"));
+    assert_eq!(dir(&view, cx), drive);
 }
 
 /// This PC is a listing like any other: Ctrl+↵ there opens an agent on the
@@ -402,22 +434,17 @@ fn going_up_from_a_drives_root_lists_this_computers_drives(cx: &mut TestAppConte
 #[cfg(windows)]
 #[gpui_kit::test]
 fn opening_an_agent_from_this_pc_targets_the_selected_drive(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, PathBuf::from(r"C:\"));
+    let drive = a_drive();
+    let (view, cx) = open(cx, drive.clone());
     view.update_in(cx, |this, window, cx| this.go_up(window, cx));
     cx.run_until_parked();
     assert_eq!(dir(&view, cx), PathBuf::new());
 
-    let index = view.read_with(cx, |this, _| {
-        this.shown
-            .iter()
-            .position(|e| e.name == r"C:\")
-            .expect("the drive is listed")
-    });
-    view.update(cx, |this, _| this.selected = index);
+    select_row(&view, &drive, cx);
     view.read_with(cx, |this, _| {
-        assert_eq!(this.target(), Some(PathBuf::from(r"C:\")));
+        assert_eq!(this.target(), Some(drive.clone()));
     });
-    assert_eq!(opens(&view, cx), [PathBuf::from(r"C:\")]);
+    assert_eq!(opens(&view, cx), [drive]);
 }
 
 /// Clicking the header's primary button at This PC opens the drive selected
@@ -425,9 +452,11 @@ fn opening_an_agent_from_this_pc_targets_the_selected_drive(cx: &mut TestAppCont
 #[cfg(windows)]
 #[gpui_kit::test]
 fn clicking_open_here_at_this_pc_opens_the_selected_drive(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, PathBuf::from(r"C:\"));
+    let drive = a_drive();
+    let (view, cx) = open(cx, drive.clone());
     view.update_in(cx, |this, window, cx| this.go_up(window, cx));
     cx.run_until_parked();
+    select_row(&view, &drive, cx);
     let opened = Rc::new(RefCell::new(Vec::new()));
     let seen = opened.clone();
     let _subscription = cx.update(|_, cx| {
@@ -441,7 +470,7 @@ fn clicking_open_here_at_this_pc_opens_the_selected_drive(cx: &mut TestAppContex
     let button = bounds("explorer-open-agent", cx);
     cx.simulate_click(button.center(), Modifiers::none());
     cx.run_until_parked();
-    assert_eq!(*opened.borrow(), [PathBuf::from(r"C:\")]);
+    assert_eq!(*opened.borrow(), std::slice::from_ref(&drive));
 }
 
 /// Picking a folder from This PC with the header's primary button chooses the
@@ -449,20 +478,15 @@ fn clicking_open_here_at_this_pc_opens_the_selected_drive(cx: &mut TestAppContex
 #[cfg(windows)]
 #[gpui_kit::test]
 fn clicking_pick_at_this_pc_picks_the_selected_drive(cx: &mut TestAppContext) {
+    let drive = a_drive();
     init(cx);
     let (view, cx) = cx.add_window_view(|window, cx| {
-        ExplorerView::new(
-            PathBuf::from(r"C:\"),
-            Vec::new(),
-            Backend::Local,
-            window,
-            cx,
-        )
-        .picking()
+        ExplorerView::new(drive.clone(), Vec::new(), Backend::Local, window, cx).picking()
     });
     cx.run_until_parked();
     view.update_in(cx, |this, window, cx| this.go_up(window, cx));
     cx.run_until_parked();
+    select_row(&view, &drive, cx);
     let picked = Rc::new(RefCell::new(Vec::new()));
     let seen = picked.clone();
     let _subscription = cx.update(|_, cx| {
@@ -476,7 +500,7 @@ fn clicking_pick_at_this_pc_picks_the_selected_drive(cx: &mut TestAppContext) {
     let button = bounds("explorer-pick", cx);
     cx.simulate_click(button.center(), Modifiers::none());
     cx.run_until_parked();
-    assert_eq!(*picked.borrow(), [PathBuf::from(r"C:\")]);
+    assert_eq!(*picked.borrow(), std::slice::from_ref(&drive));
 }
 
 /// With no destination the primary button is disabled: a click emits nothing,
@@ -484,7 +508,7 @@ fn clicking_pick_at_this_pc_picks_the_selected_drive(cx: &mut TestAppContext) {
 #[cfg(windows)]
 #[gpui_kit::test]
 fn the_primary_button_is_disabled_when_there_is_no_destination(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, PathBuf::from(r"C:\"));
+    let (view, cx) = open(cx, a_drive());
     view.update_in(cx, |this, window, cx| this.go_up(window, cx));
     cx.run_until_parked();
     cx.simulate_input("zz-no-such-drive");
@@ -549,28 +573,23 @@ fn clicking_open_here_in_a_folder_opens_the_folder_shown_not_the_selected_row(
 #[cfg(windows)]
 #[gpui_kit::test]
 fn a_slow_drive_keeps_this_pc_actions_while_the_drive_list_is_visible(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, PathBuf::from(r"C:\"));
+    let drive = a_drive();
+    let (view, cx) = open(cx, drive.clone());
     view.update_in(cx, |this, window, cx| this.go_up(window, cx));
     cx.run_until_parked();
     assert_eq!(dir(&view, cx), PathBuf::new(), "parked at This PC");
-    let index = view.read_with(cx, |this, _| {
-        this.shown
-            .iter()
-            .position(|e| e.name == r"C:\")
-            .expect("the drive is listed")
-    });
-    view.update(cx, |this, _| this.selected = index);
+    select_row(&view, &drive, cx);
 
-    // Asked for, not read yet: `C:\` is on its way, the drives still show.
-    load(&view, PathBuf::from(r"C:\"), cx);
+    // Asked for, not read yet: the drive is on its way, the drives still show.
+    load(&view, drive.clone(), cx);
     view.read_with(cx, |this, _| {
         assert!(this.has_listing(), "the drives are still listed");
         assert!(!this.entries.is_empty(), "the drives are still listed");
-        assert_eq!(this.target(), Some(PathBuf::from(r"C:\")));
+        assert_eq!(this.target(), Some(drive.clone()));
     });
 
     cx.run_until_parked();
-    assert_eq!(dir(&view, cx), PathBuf::from(r"C:\"));
+    assert_eq!(dir(&view, cx), drive);
 }
 
 /// This PC's drives are a listing like any other's: filtering them with no
@@ -579,7 +598,7 @@ fn a_slow_drive_keeps_this_pc_actions_while_the_drive_list_is_visible(cx: &mut T
 #[cfg(windows)]
 #[gpui_kit::test]
 fn filtering_this_pcs_drives_with_no_matches_says_so(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, PathBuf::from(r"C:\"));
+    let (view, cx) = open(cx, a_drive());
     view.update_in(cx, |this, window, cx| this.go_up(window, cx));
     cx.run_until_parked();
     assert!(
