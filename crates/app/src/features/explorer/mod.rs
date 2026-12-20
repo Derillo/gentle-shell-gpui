@@ -786,6 +786,8 @@ impl ExplorerView {
                 div()
                     .id(("explorer-crumb", i))
                     .debug_selector(move || format!("explorer-crumb-{i}"))
+                    .role(Role::Button)
+                    .aria_label(label.clone())
                     .min_w_0()
                     .truncate()
                     .px_1()
@@ -799,7 +801,8 @@ impl ExplorerView {
                     .when_some(full, |d, full| {
                         d.tooltip(move |window, cx| ui::tooltip(full.clone()).build(window, cx))
                     })
-                    .child(label),
+                    .child(label)
+                    .test_support(),
             )
     }
 
@@ -840,6 +843,8 @@ impl ExplorerView {
             i,
             cx,
         )
+        .aria_label(name.clone())
+        .aria_description(parent.clone())
         .child(
             Icon::new(IconName::FolderClock)
                 .small()
@@ -878,6 +883,8 @@ impl ExplorerView {
         h_flex()
             .id(id)
             .debug_selector(move || selector)
+            .role(Role::ListBoxOption)
+            .aria_selected(selected)
             .w_full()
             .h(px(32.))
             .flex_none()
@@ -911,6 +918,7 @@ impl ExplorerView {
             _ => IconName::File,
         };
         self.row_frame(("explorer-row", i), format!("explorer-row-{i}"), row, cx)
+            .aria_label(entry.name.clone())
             .child(Icon::new(icon).small().text_color(if entry.is_dir {
                 ui::accent()
             } else {
@@ -1093,6 +1101,7 @@ impl Render for ExplorerView {
                                 this.render_row(i + recent, i, &this.shown[i], cx)
                             }
                         })
+                        .map(TestSupportExt::test_support)
                         .collect::<Vec<_>>()
                 }),
             )
