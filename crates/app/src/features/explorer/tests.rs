@@ -334,7 +334,22 @@ fn a_verbatim_disk_gets_the_this_pc_crumb_and_can_go_up(cx: &mut TestAppContext)
 #[gpui_kit::test]
 fn a_share_root_does_not_top_with_this_pc(cx: &mut TestAppContext) {
     let share = PathBuf::from(r"\\server\share");
-    let (view, cx) = open(cx, share.clone());
+    init(cx);
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        ExplorerView::empty(PathBuf::new(), Vec::new(), Backend::Local, None, window, cx)
+    });
+    // Its listing handed over as it would arrive, so the test reads no
+    // network share.
+    view.update_in(cx, |this, window, cx| {
+        this.show(
+            share.clone(),
+            Ok((Vec::new(), HashSet::new())),
+            None,
+            window,
+            cx,
+        )
+    });
+    cx.run_until_parked();
     assert_eq!(dir(&view, cx), share, "the folder shown is the share");
     view.read_with(cx, |this, cx| {
         let crumbs = this.crumb_list(cx);
@@ -590,6 +605,125 @@ fn a_slow_drive_keeps_this_pc_actions_while_the_drive_list_is_visible(cx: &mut T
 
     cx.run_until_parked();
     assert_eq!(dir(&view, cx), drive);
+}
+
+/// Types `text` into the focused field without parking the background work
+/// it starts: `simulate_input` parks the executor, which would land the
+/// listing the typed path asked for before the explorer is read back.
+#[cfg(windows)]
+fn type_unparked(cx: &mut VisualTestContext, text: &str) {
+    let os = cx.update(|_, cx| cx.platform_info().os);
+    cx.update(|window, cx| {
+        for character in text.chars() {
+            let keystroke = gpui_kit::Keystroke::parse_with_os(&character.to_string(), os).unwrap();
+            window.dispatch_keystroke(keystroke, cx);
+        }
+    });
+}
+
+/// Clicks at `position` without parking the background work: the explorer
+/// reads back what it showed while the listing was still on its way.
+#[cfg(windows)]
+fn click_unparked(cx: &mut VisualTestContext, position: gpui_kit::Point<Pixels>) {
+    cx.update(|window, cx| {
+        let modifiers = Modifiers::none();
+        window.dispatch_event(
+            gpui_kit::PlatformInput::MouseDown(gpui_kit::MouseDownEvent {
+                button: gpui_kit::MouseButton::Left,
+                position,
+                modifiers,
+                click_count: 1,
+                first_mouse: false,
+            }),
+            cx,
+        );
+        window.dispatch_event(
+            gpui_kit::PlatformInput::MouseUp(gpui_kit::MouseUpEvent {
+                button: gpui_kit::MouseButton::Left,
+                position,
+                modifiers,
+                click_count: 1,
+            }),
+            cx,
+        );
+    });
+}
+
+/// A drive path typed at This PC asks for the drive: while that listing is
+/// on its way the drives still shown are no completion of the path, so no
+/// drive is a target there.
+#[cfg(windows)]
+#[gpui_kit::test]
+fn typing_a_drive_path_then_a_letter_has_no_stale_drive_target(cx: &mut TestAppContext) {
+    let drive = a_drive();
+    let letter = drive.display().to_string().chars().next().unwrap();
+    let (view, cx) = open(cx, drive.clone());
+    view.update_in(cx, |this, window, cx| this.go_up(window, cx));
+    cx.run_until_parked();
+    assert_eq!(dir(&view, cx), PathBuf::new(), "parked at This PC");
+
+    // The drive's listing stays in flight: the filter names a path in it.
+    type_unparked(cx, &format!("{letter}:\\"));
+    type_unparked(cx, &letter.to_string());
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.target(), None, "no stale drive target while loading");
+        assert_eq!(this.open_here_target(), None);
+    });
+
+    cx.run_until_parked();
+    assert_eq!(dir(&view, cx), drive, "the drive's listing landed");
+}
+
+/// Picking a folder from This PC with the primary button while a typed
+/// drive path is still loading chooses nothing: the drives on screen are
+/// not that path's completion.
+#[cfg(windows)]
+#[gpui_kit::test]
+fn typing_a_drive_path_in_picking_has_no_stale_drive_target(cx: &mut TestAppContext) {
+    let drive = a_drive();
+    let letter = drive.display().to_string().chars().next().unwrap();
+    init(cx);
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        ExplorerView::new(drive.clone(), Vec::new(), Backend::Local, window, cx).picking()
+    });
+    cx.run_until_parked();
+    view.update_in(cx, |this, window, cx| this.go_up(window, cx));
+    cx.run_until_parked();
+    assert_eq!(dir(&view, cx), PathBuf::new(), "parked at This PC");
+
+    type_unparked(cx, &format!("{letter}:\\"));
+    type_unparked(cx, &letter.to_string());
+    view.read_with(cx, |this, _| {
+        assert_eq!(
+            this.open_here_target(),
+            None,
+            "no stale drive target while loading"
+        );
+    });
+    let picked = Rc::new(RefCell::new(Vec::new()));
+    let seen = picked.clone();
+    let _subscription = cx.update(|_, cx| {
+        cx.subscribe(&view, move |_, event: &ExplorerEvent, _| {
+            if let ExplorerEvent::Pick(folder) = event {
+                seen.borrow_mut().push(folder.clone());
+            }
+        })
+    });
+    let button = bounds("explorer-pick", cx);
+    click_unparked(cx, button.center());
+    assert!(
+        picked.borrow().is_empty(),
+        "no stale drive picked while loading: {:?}",
+        *picked.borrow()
+    );
+
+    cx.run_until_parked();
+    assert_eq!(dir(&view, cx), drive, "the drive's listing landed");
+    // Once it landed the button picks the folder shown, the drive itself.
+    let button = bounds("explorer-pick", cx);
+    cx.simulate_click(button.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(*picked.borrow(), std::slice::from_ref(&drive));
 }
 
 /// This PC's drives are a listing like any other's: filtering them with no

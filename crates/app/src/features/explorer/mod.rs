@@ -85,9 +85,6 @@ pub struct ExplorerView {
     pick: bool,
     /// The folder the filter names as an absolute path, which ↵ goes to.
     typed: Option<PathBuf>,
-    /// The folder last asked for, as asked (`~` stays `~`): a typed path
-    /// completes from it while it is the typed path's folder.
-    asked: Option<PathBuf>,
     /// The listing on its way completes a typed path: it keeps the filter.
     keep_filter: bool,
     dir: PathBuf,
@@ -212,7 +209,6 @@ impl ExplorerView {
             remote,
             pick: false,
             typed: None,
-            asked: None,
             keep_filter: false,
             dir: PathBuf::new(),
             listed: false,
@@ -237,7 +233,6 @@ impl ExplorerView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.asked = Some(dir.clone());
         if self.remote.is_some() {
             self.list_remote(remote_path(&dir), select, window, cx);
         } else {
@@ -277,7 +272,6 @@ impl ExplorerView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.asked = Some(PathBuf::from(&path));
         let Some(machine) = &self.remote else {
             return;
         };
@@ -386,14 +380,15 @@ impl ExplorerView {
         }
         .map(PathBuf::from);
         // A typed path completes: its folder's entries that match its last
-        // part, once that folder is listed (asked for here otherwise).
+        // part, once that folder is listed (asked for here otherwise): the
+        // listing shown completes it only when it is that folder's.
         let completing = self.typed.as_ref().and_then(|typed| {
             let typed = typed.to_string_lossy();
             typed_parent(&typed).map(|(parent, prefix)| (PathBuf::from(parent), prefix.to_string()))
         });
         self.shown = match (self.typed.is_some(), completing) {
             (false, _) => visible(&self.entries, &filter),
-            (true, Some((parent, prefix))) if self.asked.as_ref() == Some(&parent) => {
+            (true, Some((parent, prefix))) if self.dir == parent => {
                 if self.error.is_some() {
                     Vec::new()
                 } else {
