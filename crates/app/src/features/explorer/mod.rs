@@ -85,6 +85,9 @@ pub struct ExplorerView {
     pick: bool,
     /// The folder the filter names as an absolute path, which ↵ goes to.
     typed: Option<PathBuf>,
+    /// The folder shown as it was asked for (`~` keeps its spelling): the
+    /// listing it names completes a typed path, and only once it landed.
+    asked: Option<PathBuf>,
     /// The listing on its way completes a typed path: it keeps the filter.
     keep_filter: bool,
     dir: PathBuf,
@@ -209,6 +212,7 @@ impl ExplorerView {
             remote,
             pick: false,
             typed: None,
+            asked: None,
             keep_filter: false,
             dir: PathBuf::new(),
             listed: false,
@@ -258,7 +262,8 @@ impl ExplorerView {
                 })
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {
-                this.show(dir, read, select, window, cx)
+                let asked = dir.clone();
+                this.show(dir, asked, read, select, window, cx)
             });
         });
     }
@@ -298,15 +303,26 @@ impl ExplorerView {
                             is_dir: e.dir,
                         })
                         .collect();
-                    this.show(PathBuf::from(dir), Ok((entries, repos)), select, window, cx)
+                    this.show(
+                        PathBuf::from(dir),
+                        PathBuf::from(&path),
+                        Ok((entries, repos)),
+                        select,
+                        window,
+                        cx,
+                    )
                 }
-                Err(why) => this.show(
-                    PathBuf::from(path),
-                    Err(std::io::Error::other(why)),
-                    select,
-                    window,
-                    cx,
-                ),
+                Err(why) => {
+                    let asked = PathBuf::from(&path);
+                    this.show(
+                        PathBuf::from(path),
+                        asked,
+                        Err(std::io::Error::other(why)),
+                        select,
+                        window,
+                        cx,
+                    )
+                }
             });
         });
     }
@@ -348,6 +364,7 @@ impl ExplorerView {
     fn show(
         &mut self,
         dir: PathBuf,
+        asked: PathBuf,
         read: std::io::Result<(Vec<Entry>, HashSet<String>)>,
         select: Option<String>,
         window: &mut Window,
@@ -361,6 +378,7 @@ impl ExplorerView {
             self.start = dir.clone();
         }
         self.dir = dir;
+        self.asked = Some(asked);
         self.listed = true;
         self.entries = entries;
         self.repos = repos;
@@ -388,7 +406,7 @@ impl ExplorerView {
         });
         self.shown = match (self.typed.is_some(), completing) {
             (false, _) => visible(&self.entries, &filter),
-            (true, Some((parent, prefix))) if self.dir == parent => {
+            (true, Some((parent, prefix))) if self.asked.as_ref() == Some(&parent) => {
                 if self.error.is_some() {
                     Vec::new()
                 } else {

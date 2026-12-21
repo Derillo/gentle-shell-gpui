@@ -343,6 +343,7 @@ fn a_share_root_does_not_top_with_this_pc(cx: &mut TestAppContext) {
     view.update_in(cx, |this, window, cx| {
         this.show(
             share.clone(),
+            share.clone(),
             Ok((Vec::new(), HashSet::new())),
             None,
             window,
