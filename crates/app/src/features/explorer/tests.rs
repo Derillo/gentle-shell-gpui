@@ -675,6 +675,53 @@ fn typing_a_drive_path_then_a_letter_has_no_stale_drive_target(cx: &mut TestAppC
     assert_eq!(dir(&view, cx), drive, "the drive's listing landed");
 }
 
+/// Typing into a path whose folder is still loading asks for that folder
+/// once: more letters typed while the answer is on its way would only
+/// repeat the same request, and the drives shown meanwhile are no
+/// completion of the typed path.
+#[cfg(windows)]
+#[gpui_kit::test]
+fn typing_more_letters_while_a_listing_is_in_flight_asks_for_it_once(cx: &mut TestAppContext) {
+    let drive = a_drive();
+    let letter = drive.display().to_string().chars().next().unwrap();
+    let (view, cx) = open(cx, drive.clone());
+    view.update_in(cx, |this, window, cx| this.go_up(window, cx));
+    cx.run_until_parked();
+    assert_eq!(dir(&view, cx), PathBuf::new(), "parked at This PC");
+    let before = view.read_with(cx, |this, _| this.loads);
+
+    // The drive's listing stays in flight while the path is typed on.
+    let asked = PathBuf::from(format!("{letter}:\\"));
+    type_unparked(cx, &format!("{letter}:\\"));
+    type_unparked(cx, "ab");
+    view.read_with(cx, |this, _| {
+        assert!(this.shown.is_empty(), "no stale drive is a completion");
+        assert_eq!(this.target(), None, "no stale drive target while loading");
+        assert_eq!(this.open_here_target(), None);
+        assert_eq!(
+            this.pending.as_deref(),
+            Some(asked.as_path()),
+            "the folder asked for is on its way"
+        );
+        assert_eq!(
+            this.loads - before,
+            1,
+            "one request for the folder, not one per key"
+        );
+    });
+
+    cx.run_until_parked();
+    assert_eq!(dir(&view, cx), drive, "the drive's listing landed");
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.pending, None, "nothing is on its way once it landed");
+        assert_eq!(
+            this.loads - before,
+            1,
+            "no request repeated for the same folder once it landed"
+        );
+    });
+}
+
 /// Picking a folder from This PC with the primary button while a typed
 /// drive path is still loading chooses nothing: the drives on screen are
 /// not that path's completion.

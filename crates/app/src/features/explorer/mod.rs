@@ -88,6 +88,9 @@ pub struct ExplorerView {
     /// The folder shown as it was asked for (`~` keeps its spelling): the
     /// listing it names completes a typed path, and only once it landed.
     asked: Option<PathBuf>,
+    /// The folder asked for whose listing is on its way, as asked: a typed
+    /// path does not ask for it again while it waits.
+    pending: Option<PathBuf>,
     /// The listing on its way completes a typed path: it keeps the filter.
     keep_filter: bool,
     dir: PathBuf,
@@ -108,6 +111,10 @@ pub struct ExplorerView {
     /// The folder being read off the UI thread; a newer navigation replaces
     /// it, which drops the older read.
     listing: Task<()>,
+    /// How many listing requests `load` issued, to count what typing a path
+    /// asks for.
+    #[cfg(test)]
+    loads: usize,
     _subscription: Subscription,
 }
 
@@ -213,6 +220,7 @@ impl ExplorerView {
             pick: false,
             typed: None,
             asked: None,
+            pending: None,
             keep_filter: false,
             dir: PathBuf::new(),
             listed: false,
@@ -224,6 +232,8 @@ impl ExplorerView {
             error: None,
             scroll: UniformListScrollHandle::new(),
             listing: Task::ready(()),
+            #[cfg(test)]
+            loads: 0,
             _subscription: subscription,
         }
     }
@@ -237,6 +247,11 @@ impl ExplorerView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        #[cfg(test)]
+        {
+            self.loads += 1;
+        }
+        self.pending = Some(dir.clone());
         if self.remote.is_some() {
             self.list_remote(remote_path(&dir), select, window, cx);
         } else {
@@ -379,6 +394,7 @@ impl ExplorerView {
         }
         self.dir = dir;
         self.asked = Some(asked);
+        self.pending = None;
         self.listed = true;
         self.entries = entries;
         self.repos = repos;
@@ -413,6 +429,9 @@ impl ExplorerView {
                     visible(&self.entries, &prefix)
                 }
             }
+            // The typed folder is on its way: the entries shown are another
+            // folder's and asking again would only repeat the request.
+            (true, Some((parent, _))) if self.pending.as_ref() == Some(&parent) => Vec::new(),
             (true, Some((parent, _))) => {
                 self.keep_filter = true;
                 self.load(parent, None, window, cx);
