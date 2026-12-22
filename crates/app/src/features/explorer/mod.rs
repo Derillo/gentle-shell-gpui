@@ -394,6 +394,7 @@ impl ExplorerView {
         }
         self.dir = dir;
         self.asked = Some(asked);
+        // A listing landed, its error too: the folder is no longer on its way.
         self.pending = None;
         self.listed = true;
         self.entries = entries;

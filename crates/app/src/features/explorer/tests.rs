@@ -722,6 +722,36 @@ fn typing_more_letters_while_a_listing_is_in_flight_asks_for_it_once(cx: &mut Te
     });
 }
 
+/// A failed listing lands too: pending clears and the error shows, and a
+/// later typed path asks for the failed folder again.
+#[gpui_kit::test]
+fn a_failed_listing_clears_pending_and_a_later_try_asks_again(cx: &mut TestAppContext) {
+    let root = temp("pending-error");
+    let missing = root.0.join("zz-missing");
+    let (view, cx) = open(cx, root.0.clone());
+    let before = view.read_with(cx, |this, _| this.loads);
+    load(&view, missing.clone(), cx);
+    cx.run_until_parked();
+    view.read_with(cx, |this, _| {
+        assert!(this.error.is_some(), "the failed listing shows why");
+        assert_eq!(this.pending, None, "nothing is on its way");
+    });
+
+    load(&view, root.0.clone(), cx);
+    cx.run_until_parked();
+    let inside = format!("{}{}sub", missing.display(), std::path::MAIN_SEPARATOR);
+    view.update_in(cx, |this, window, cx| {
+        this.filter
+            .update(cx, |state, cx| state.set_value(&inside, window, cx));
+        this.refilter(None, window, cx);
+    });
+    cx.run_until_parked();
+    view.read_with(cx, |this, _| {
+        assert!(this.error.is_some(), "the failed folder shows its error");
+        assert_eq!(this.loads - before, 3, "a fresh try asked for it again");
+    });
+}
+
 /// Picking a folder from This PC with the primary button while a typed
 /// drive path is still loading chooses nothing: the drives on screen are
 /// not that path's completion.
