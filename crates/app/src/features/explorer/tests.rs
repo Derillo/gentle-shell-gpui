@@ -752,6 +752,36 @@ fn a_failed_listing_clears_pending_and_a_later_try_asks_again(cx: &mut TestAppCo
     });
 }
 
+/// A listing asked for by navigation, not by typing, keeps what is typed
+/// into it when it lands: the typed path waits and then completes.
+#[gpui_kit::test]
+fn typing_into_a_folder_a_navigation_is_loading_keeps_the_typed_path(cx: &mut TestAppContext) {
+    let root = temp("pending-nav");
+    std::fs::create_dir_all(root.0.join("sub")).unwrap();
+    let (view, cx) = open(cx, root.0.clone());
+    let sub = root.0.join("sub");
+    load(&view, sub.clone(), cx);
+    let inside = format!("{}{}x", sub.display(), std::path::MAIN_SEPARATOR);
+    view.update_in(cx, |this, window, cx| {
+        this.filter
+            .update(cx, |state, cx| state.set_value(&inside, window, cx));
+        this.refilter(None, window, cx);
+    });
+    view.read_with(cx, |this, _| {
+        assert!(this.shown.is_empty(), "another folder is not a completion");
+        assert!(this.keep_filter, "the typed path waits for the folder");
+    });
+    cx.run_until_parked();
+    view.read_with(cx, |this, cx| {
+        assert_eq!(this.dir, sub, "the folder the navigation asked for landed");
+        assert_eq!(
+            this.filter.read(cx).value().as_str(),
+            inside,
+            "the typed path is kept for the landing"
+        );
+    });
+}
+
 /// Picking a folder from This PC with the primary button while a typed
 /// drive path is still loading chooses nothing: the drives on screen are
 /// not that path's completion.

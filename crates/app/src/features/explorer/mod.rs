@@ -431,8 +431,12 @@ impl ExplorerView {
                 }
             }
             // The typed folder is on its way: the entries shown are another
-            // folder's and asking again would only repeat the request.
-            (true, Some((parent, _))) if self.pending.as_ref() == Some(&parent) => Vec::new(),
+            // folder's and asking again would only repeat the request, while
+            // the typed path is kept for the listing when it lands.
+            (true, Some((parent, _))) if self.pending.as_ref() == Some(&parent) => {
+                self.keep_filter = true;
+                Vec::new()
+            }
             (true, Some((parent, _))) => {
                 self.keep_filter = true;
                 self.load(parent, None, window, cx);
